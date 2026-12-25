@@ -159,6 +159,10 @@ enum AgentChecks {
             }
         }
         #endif
+        // Local servers (Ollama / LM Studio, possibly on another machine) get a real conversation budget.
+        check("local: 120k context budget", ProviderStore.localContextChars == 120_000
+              && ProviderStore.make(.lmstudio, model: "m", key: nil)?.contextChars == 120_000
+              && ProviderStore.make(.ollama, model: "m", key: nil)?.contextChars == 120_000)
         // Apple on-device sizing and the free default.
         check("apple: 4K keeps 12k chars", AppleLogic.contextChars(tokens: 4096) == 12_000
               && AppleLogic.contextChars(tokens: 0) == 12_000)

@@ -140,9 +140,13 @@ enum ProviderStore {
                                             supportsImages: ![.groq].contains(k),
                                             requestReasoning: k == .openrouter,
                                             maxTokens: k == .openrouter ? 16_000 : nil,
-                                            contextChars: k.isLocal ? 24_000 : 300_000)
+                                            contextChars: k.isLocal ? Self.localContextChars : 300_000)
         }
     }
+
+    /// Conversation budget (characters) for a local server. Ollama / LM Studio may be a full-context model
+    /// on another machine (Mia: 1M tokens) — 24k chars was ~6k tokens, too small for a real conversation.
+    static let localContextChars = 120_000
 
     /// OpenRouter's router across whatever free models are up (price 0, supports tools).
     static let openRouterFree = "openrouter/free"
