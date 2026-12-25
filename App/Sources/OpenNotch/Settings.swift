@@ -27,6 +27,10 @@ enum Prefs {
     static let desktopDance = "desktop.dance", desktopReactions = "desktop.reactions", desktopSleep = "desktop.sleep"
     static let energySaver = "energy.saver"
     static let onboardingDone = "onboarding.done"
+    /// Smart approval: read-only shell commands run without asking (default on).
+    static let smartApproval = "approvals.smartReadOnly"
+    /// Smart approval, second line: the model judges commands the static rules don't recognise (default on).
+    static let smartApprovalJudge = "approvals.smartJudge"
 
     /// Every toggle here defaults to on.
     static func on(_ key: String) -> Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
@@ -612,6 +616,10 @@ private struct AlwaysAllowedSection: View {
 
     var body: some View {
         Section(title: "Always allowed") {
+            PrefToggle("Smart approval for shell commands", Prefs.smartApproval,
+                       sub: "Read-only commands (ls, cat, grep, find, sqlite3 SELECT…) run without asking. Anything that writes, deletes, sends, needs sudo or chains another program still asks.")
+            PrefToggle("Ask the model about commands the rules don't recognise", Prefs.smartApprovalJudge,
+                       sub: "When a shell command isn't clearly read-only, \(Prefs.name) asks the connected model to judge it before showing a card. Commands with sudo, rm, network, redirects, installs or other programs are never judged — they always ask.")
             Text("Things you said \(Prefs.name) may do without asking, in any chat. Sending email, deleting, sharing, posting, "
                  + "paying and setting up schedules or watchers always ask.")
                 .font(.system(size: 11)).foregroundStyle(Theme.secondary)

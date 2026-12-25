@@ -505,6 +505,54 @@ enum AgentChecks {
         check("mcp: autoApprove still works", MCPServer.runsWithoutAsking(rw, oauth: false, autoApprove: ["update"]))
     }
 
+    private static func smartApproval() {
+        let S = SmartApproval.allows
+        // Read-only commands run without a card.
+        check("smart: plain reads", ["ls -la ~/Library/Mail", "cat notes.md", "pwd", "wc -l file", "sw_vers",
+                                     "date +%F", "git status", "git log --oneline -5"].allSatisfy(S))
+        check("smart: pipes of reads", S("grep -i inbox ~/x.txt | head -5 | wc -l") && S("ls | sort | uniq"))
+        check("smart: quoted SQL SELECT", S(#"sqlite3 ~/Library/Messages/chat.db "SELECT datetime(message.date) FROM message LIMIT 5""#))
+        check("smart: compound reads (the mail/messages case)", S("ls ~/Library/Mail 2>&1; echo ---; find ~/Library/Mail -name \"*.emlx\" | wc -l"))
+        check("smart: /dev/null redirections", S("ls 2>/dev/null") && S("find ~/Library/Mail -name '*.emlx' 2>/dev/null | head -5") && S("ls >/dev/null"))
+        // Must NOT: anything that writes, deletes, sends, runs another program or hides one.
+        check("smart must-not: writes and deletes", ["rm -rf /tmp/x", "touch a", "mv a b", "mkdir d", "ls; rm x", "cp a b",
+                                                    "ls > out.txt", "echo hi >> f", "cat a > b"].allSatisfy { !S($0) })
+        check("smart must-not: network", ["curl https://x.dev", "wget x", "nc host 80"].allSatisfy { !S($0) })
+        check("smart must-not: another shell or program", ["ls | sh", "ls && bash -c id", "echo hi | xargs rm", "python3 -c 'print(1)'",
+                                                           "ls &", "sudo ls", "/tmp/script.sh", "source x", "eval ls"].allSatisfy { !S($0) })
+        check("smart must-not: substitutions", ["echo $(id)", "echo `id`", "ls \"$(pwd)\"", "cat <(ls)", "ls $(echo x)"].allSatisfy { !S($0) })
+        check("smart must-not: sqlite3 writes", [#"sqlite3 db "DELETE FROM messages""#, #"sqlite3 db "insert into t values (1)""#,
+                                                #"sqlite3 db "SELECT 1" -cmd ".shell rm x""#, #"sqlite3 db ".output /tmp/x""#,
+                                                #"sqlite3 db "drop table t""#, #"sqlite3 db ".read evil.sql""#].allSatisfy { !S($0) })
+        check("smart must-not: find writes", ["find . -delete", "find . -exec rm {} \\;", "find . -name x -fprint out"].allSatisfy { !S($0) })
+        check("smart must-not: sort/date/git writes", ["sort -o out file", "sort --output=out file", "date 010100002026",
+                                                       "git push", "git reset --hard", "git branch -D main", "git diff --output=/tmp/x"].allSatisfy { !S($0) })
+        check("smart must-not: input from a file / empty", ["cat < /etc/passwd", "", "   ", "ls 'unterminated"].allSatisfy { !S($0) })
+
+        // v2: "Allow for this chat" covers a chain or pipe of safe programs, never forever.
+        let K = { (c: String) in TurnPolicy.allowKey(tool: "run_command", args: ["command": c]) }
+        check("chat-allow: simple command unchanged", K("git status") == "run_command:git")
+        check("chat-allow: chain of safe programs", K("ls -la; echo ---") == "run_command:progs:echo,ls")
+        check("chat-allow: pipe of safe programs", K("cat a.txt | head -5 | wc -l") == "run_command:progs:cat,head,wc")
+        check("chat-allow must-not: blocked program in a chain", K("ls; rm x") == nil && K("cat a | sh") == nil)
+        check("chat-allow must-not: redirect, substitution, background", K("ls > out.txt") == nil && K("echo $(id)") == nil && K("ls &") == nil)
+        check("chat-allow: label names the programs", TurnPolicy.allowLabel("run_command:progs:echo,ls") == "Allow echo, ls in this chat")
+        check("chat-allow: a progs key covers its command", TurnPolicy.isAllowed(tool: "run_command", args: ["command": "cat x | head"],
+                                                                                 allowed: ["run_command:progs:cat,head"]))
+        check("always must-not: a chain is never allowed forever", ApprovalLogic.alwaysKey(tool: "run_command", args: ["command": "ls; echo ---"], kind: nil) == nil)
+
+        // v2 judge: only eligible commands are sent, and only an explicit first word SAFE passes.
+        let J = ApprovalJudge.eligible
+        check("judge: eligible read-ish command", J("awk '{print $1}' notes.txt") && J("plutil -p Info.plist"))
+        check("judge must-not: hard-risk tokens", ["ls; rm x", "cat f > out", "python3 -c 1", "curl https://x", "sudo ls", "git push",
+                                                  "ls $(id)", "defaults write x y"].allSatisfy { !J($0) })
+        check("judge must-not: empty or huge", !J("") && !J(String(repeating: "a", count: 500)))
+        check("judge: prompt carries the command as data", ApprovalJudge.prompt("awk '{print $1}' f").contains("<command>\nawk '{print $1}' f\n</command>"))
+        check("judge: parse SAFE only", ApprovalJudge.parse("SAFE") && ApprovalJudge.parse("safe.") && ApprovalJudge.parse("SAFE because it only reads"))
+        check("judge must-not: parse UNSAFE or hedging", !ApprovalJudge.parse("UNSAFE") && !ApprovalJudge.parse("not safe")
+              && !ApprovalJudge.parse("The command is safe") && !ApprovalJudge.parse(""))
+    }
+
     private static func presence() {
         let C = PresenceLogic.classify
         // Cards with buttons hold under the pointer and never hover-open the panel (the button was unreachable).
@@ -1526,6 +1574,7 @@ enum AgentChecks {
         routines()
         presence()
         approvalRules()
+        smartApproval()
         markdownTables()
         let W = { (t: String, s: (done: Int, total: Int)?, e: TimeInterval) in WorkingLogic.line(lastTool: t, step: s, elapsed: e) }
         check("working: thinking lines rotate every 3 s", W("", nil, 0) == "Thinking…" && W("", nil, 3.1) == "Pondering…")

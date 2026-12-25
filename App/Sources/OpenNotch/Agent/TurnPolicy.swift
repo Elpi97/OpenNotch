@@ -68,20 +68,26 @@ enum TurnPolicy {
 
     // MARK: allow for this chat
 
+    /// Programs an "Allow for this chat" click never covers.
+    static let allowBlocked: Set<String> = ["rm", "mv", "dd", "chmod", "chown", "kill", "killall", "osascript", "curl", "wget",
+                                             "eval", "bash", "sh", "zsh", "python", "python3", "node", "ruby", "perl", "xargs",
+                                             "find", "sudo", "ssh", "scp", "rsync"]
+
     /// What an "Allow for this chat" click covers, or nil when the call can't be
-    /// pre-approved. Shell: the command's program, only for simple commands (no
-    /// chaining, pipes, redirection or substitution). File writes: the folder.
-    /// Everything else: the tool.
+    /// pre-approved. Shell: the command's program for a simple command, or every program of a
+    /// chain/pipe of simple commands (no redirection to a file, no substitution, no background job;
+    /// none of `allowBlocked`). File writes: the folder. Everything else: the tool.
     static func allowKey(tool: String, args: [String: Any]) -> String? {
         switch tool {
         case "run_command":
             guard let cmd = (args["command"] as? String)?.trimmingCharacters(in: .whitespaces), !cmd.isEmpty,
-                  cmd.rangeOfCharacter(from: CharacterSet(charactersIn: ";&|<>`$\n(){}")) == nil,
-                  let program = cmd.split(separator: " ").first.map(String.init),
-                  !["rm", "mv", "dd", "chmod", "chown", "kill", "killall", "osascript", "curl", "wget", "eval",
-                    "bash", "sh", "zsh", "python", "python3", "node", "ruby", "perl", "xargs", "find"].contains(program)
+                  cmd.rangeOfCharacter(from: CharacterSet(charactersIn: "(){}")) == nil,
+                  let segs = SmartApproval.segments(cmd), !segs.isEmpty
             else { return nil }
-            return "run_command:" + program
+            let programs = segs.compactMap { $0.first.map { ($0 as NSString).lastPathComponent } }
+            guard programs.count == segs.count, programs.allSatisfy({ !allowBlocked.contains($0) }) else { return nil }
+            if segs.count == 1, let p = programs.first { return "run_command:" + p }
+            return "run_command:progs:" + Set(programs).sorted().joined(separator: ",")
         case "mail_send":
             return nil                      // every email is approved on its own
         case "shortcuts_run":               // one shortcut at a time, never all of them
@@ -111,6 +117,9 @@ enum TurnPolicy {
 
     /// Button label for the allowance: "Allow git for this chat".
     static func allowLabel(_ key: String) -> String {
+        if key.hasPrefix("run_command:progs:") {
+            return "Allow " + key.dropFirst(18).replacingOccurrences(of: ",", with: ", ") + " in this chat"
+        }
         if key.hasPrefix("run_command:") { return "Allow \(key.dropFirst(12)) in this chat" }
         if key.hasPrefix("shortcut:") { return "Allow this shortcut for this chat" }
         if key.hasPrefix("files:") {

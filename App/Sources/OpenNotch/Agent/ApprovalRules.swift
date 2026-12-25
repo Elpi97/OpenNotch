@@ -67,12 +67,14 @@ enum ApprovalLogic {
     }
 
     /// What an "Always allow" click saves, or nil when this call can't be allowed forever.
-    /// Commands: only this exact command (no chaining, pipes, redirection, substitution; never rm/curl/shells…).
+    /// Commands: only this exact single command (no chaining, pipes, redirection, substitution; never
+    /// rm/curl/shells…). A chain or pipe can be allowed for the chat (TurnPolicy.allowKey "progs" key) but not forever.
     /// File edits: the folder (and its subfolders), never all of home. Shortcuts: that one. Others: the tool.
     static func alwaysKey(tool: String, args: [String: Any], kind: RiskKind?) -> String? {
         guard kind == nil, !neverAlways.contains(tool), let chatKey = TurnPolicy.allowKey(tool: tool, args: args) else { return nil }
         if tool == "run_command" {
-            guard chatKey.hasPrefix("run_command:"), let cmd = (args["command"] as? String)?.trimmingCharacters(in: .whitespaces),
+            guard chatKey.hasPrefix("run_command:"), !chatKey.hasPrefix("run_command:progs:"),
+                  let cmd = (args["command"] as? String)?.trimmingCharacters(in: .whitespaces),
                   ["sudo", "ssh", "scp", "rsync", "open", "launchctl", "defaults", "security", "diskutil", "git"]
                     .contains(String(chatKey.dropFirst(12))) == false || isReadOnlyGit(cmd)
             else { return nil }

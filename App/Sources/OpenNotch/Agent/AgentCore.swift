@@ -317,13 +317,35 @@ final class AgentCore {
         let kind = ApprovalLogic.kind(tool: tool.name, destructive: tool.destructive)
         let chatOK = TurnPolicy.isAllowed(tool: tool.name, args: args.dict, allowed: allowedForChat)
         let ruleOK = !chatOK && ApprovalLogic.covers(rules.keys, tool: tool.name, args: args.dict, kind: kind)
+        // Smart approval: a read-only shell command runs without a card (Settings › Permissions can turn it off).
+        let smartOK = tool.risk == .confirm && tool.name == "run_command" && kind == nil
+            && Prefs.on(Prefs.smartApproval) && SmartApproval.allows(args.str("command") ?? "")
+        // Not clearly read-only: ask the model to judge it. Never in checks/tests, never for a hard-risk
+        // command (ApprovalJudge.eligible), and only when the user left the judge on.
+        var judgeOK = false
+        if tool.risk == .confirm, tool.name == "run_command", kind == nil, !chatOK, !ruleOK, !smartOK,
+           emit != nil, pretendTools.isEmpty, Prefs.on(Prefs.smartApprovalJudge) {
+            let cmd = args.str("command") ?? ""
+            if ApprovalJudge.eligible(cmd),
+               let reply = try? await complete(ApprovalJudge.prompt(cmd), system: ApprovalJudge.system),
+               ApprovalJudge.parse(reply) {
+                judgeOK = true
+            }
+        }
+        let autoOK = smartOK || judgeOK
         if tool.risk == .confirm && chatOK {
             rec.add(.approval, tool.name, detail: "allowed for this chat (no prompt)")
         }
         if tool.risk == .confirm && ruleOK {
             rec.add(.approval, tool.name, detail: "always allowed (your rule in Settings › Permissions)")
         }
-        if tool.risk == .confirm && !chatOK && !ruleOK {
+        if smartOK && !chatOK && !ruleOK {
+            rec.add(.approval, tool.name, detail: "auto-approved (read-only command)")
+        }
+        if judgeOK && !chatOK && !ruleOK {
+            rec.add(.approval, tool.name, detail: "auto-approved (model judge)")
+        }
+        if tool.risk == .confirm && !chatOK && !ruleOK && !autoOK {
             let asked = Date()
             let allowed = await askApproval(tool: tool, args: args, kind: kind)
             let waited = Date().timeIntervalSince(asked)
